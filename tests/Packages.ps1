@@ -1,4 +1,4 @@
-param([string]$BuiltOutput, [string]$Version = '0.2.0')
+param([string]$BuiltOutput, [string]$Version = '0.2.1')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $work = Join-Path ([IO.Path]::GetTempPath()) ("endlessnet-packages-" + [guid]::NewGuid())
@@ -48,7 +48,7 @@ function Test-ApplicationPackage([string]$Id, [string]$Version) {
     return $package
 }
 
-if (!$BuiltOutput) { & $build -Output $work }
+if (!$BuiltOutput) { & $build -Output $work -Version $Version }
 $initial = @{}
 foreach ($id in 'ssh','rdp','vnc') {
     $initial[$id] = Test-ApplicationPackage $id $Version
@@ -60,15 +60,17 @@ if ($BuiltOutput) {
     Write-Output "Проверено содержимое трёх собранных MSI без установки."
     return
 }
-& $build -Output $work -Product ssh -Version '0.2.1'
-$upgrade = Test-ApplicationPackage 'ssh' '0.2.1'
+$next = [version]$Version
+$newVersion = "0.$($next.Minor).$($next.Build + 1)"
+& $build -Output $work -Product ssh -Version $newVersion
+$upgrade = Test-ApplicationPackage 'ssh' $newVersion
 if ($upgrade.UpgradeCode -ne $initial.ssh.UpgradeCode -or
     $upgrade.ProductCode -eq $initial.ssh.ProductCode -or
     @(Get-ChildItem -LiteralPath $catalog -Filter '*.msi').Count -ne 4) {
     throw 'Обновление нарушает независимость продуктов'
 }
 foreach ($id in 'ssh','rdp','vnc') {
-    if ((Test-ApplicationPackage $id '0.2.0').ProductCode -ne $initial[$id].ProductCode) {
+    if ((Test-ApplicationPackage $id $Version).ProductCode -ne $initial[$id].ProductCode) {
         throw "Перезаписан предыдущий пакет $id"
     }
 }

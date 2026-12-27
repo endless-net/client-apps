@@ -93,7 +93,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/flutter"
-          dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 7.0.0
+          dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
           "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
           "$env:RUNNER_TEMP/wix" >> $env:GITHUB_PATH
       - name: Build and verify three Windows packages

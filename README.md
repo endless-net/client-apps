@@ -46,7 +46,7 @@ dartssh2 выполняет вход по ключу, xterm отображает
 ## Сборка
 
 Нужны PowerShell 7, Flutter 3.47.7, Visual Studio 2022 с Desktop C++,
-CMake и WiX 7. Для VNC нужен Go 1.27.5. Для RDP скрипт собирает закреплённые
+CMake и WiX 5.0.2. Для VNC нужен Go 1.27.5. Для RDP скрипт собирает закреплённые
 зависимости через [build-freerdp.ps1](native/rdp/build-freerdp.ps1).
 Можно передать `-RdpStage` с подготовленными bin, include, lib и licenses
 этой же версии. В локальной сборке использовался ранее подготовленный
@@ -59,7 +59,7 @@ pwsh -NoProfile -File ./tests/Packages.ps1 -BuiltOutput out
 
 Выберите один продукт через `-Product ssh`, `-Product rdp` или `-Product vnc`.
 Сборка использует отдельные точки входа Flutter и выдаёт пары MSI и JSON
-в `out/catalog/endlessnet`. Версия по умолчанию 0.2.0. Ключ `-Offline`
+в `out/catalog/endlessnet`. Версия по умолчанию 0.2.1. Ключ `-Offline`
 использует локальный кеш зависимостей Flutter. Установку и публикацию
 скрипт не выполняет.
 
