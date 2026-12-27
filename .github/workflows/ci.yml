@@ -1,0 +1,155 @@
+name: Client Apps CI and release
+on:
+  push:
+    branches: [main]
+    tags: ['v0.*']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: apps-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require exact green main commit
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          checked=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            --event push --commit "$GITHUB_SHA" --status success --limit 1 --json headSha --jq '.[0].headSha')
+          test "$checked" = "$GITHUB_SHA"
+      - uses: actions/setup-go@v6
+        if: github.ref_type == 'branch'
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - if: github.ref_type == 'branch'
+        run: bash .ci/install-ci-tools.sh
+      - name: RFB unit checks
+        if: github.ref_type == 'branch'
+        working-directory: native/vnc
+        env:
+          GOWORK: 'off'
+          GOFLAGS: -mod=readonly
+        run: |
+          go test -short ./...
+          govulncheck ./...
+          golangci-lint run --config .golangci-lint.yaml ./... --timeout 1m
+      - name: Flutter unit checks
+        if: github.ref_type == 'branch'
+        run: |
+          git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
+          flutter pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze --no-pub
+          flutter test --no-pub
+
+  windows-unit:
+    if: github.ref_type == 'branch'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Windows invitation and console unit tests
+        working-directory: native/vnc
+        run: go test -short ./...
+
+  packages:
+    if: github.ref_type == 'tag'
+    needs: checks
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Prepare Flutter and WiX
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/flutter"
+          dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 7.0.0
+          "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
+          "$env:RUNNER_TEMP/wix" >> $env:GITHUB_PATH
+      - name: Build and verify three Windows packages
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          ./build.ps1 -Version $version
+          ./tests/Packages.ps1 -BuiltOutput out -Version $version
+          ./.ci/package.ps1 -Tag $env:GITHUB_REF_NAME -Commit $env:GITHUB_SHA
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-apps-${{ github.sha }}
+          path: out/release
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  release:
+    needs: packages
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-apps-${{ github.sha }}
+          path: release
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: release
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          repo="$GITHUB_REPOSITORY"
+          test "$(jq -r .commit source.json)" = "$GITHUB_SHA"
+          test "$(jq -r .tag source.json)" = "$tag"
+          sha256sum --strict -c checksums.txt
+          test "$(wc -l < checksums.txt)" -eq 10
+          test "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          if ! gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+            gh release create "$tag" -R "$repo" --verify-tag --draft --generate-notes \
+              --title "EndlessNet Client Apps $tag · SSH, RDP, VNC" \
+              --notes "Windows x64. Выберите отдельный MSI для установки или ZIP с установщиком и описанием приложения. Для VNC установите VNC на обоих ПК. Пакеты не подписаны, контрольные суммы находятся в checksums.txt." \
+              ./*.msi ./*.zip ./*.json checksums.txt
+          fi
+          gh release view "$tag" -R "$repo" --json assets,isDraft > "$RUNNER_TEMP/release.json"
+          test "$(jq '.assets | length' "$RUNNER_TEMP/release.json")" -eq 11
+          for file in *.msi *.zip *.json checksums.txt; do
+            expected="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            actual=$(jq -r --arg file "$file" '.assets[] | select(.name==$file) | .digest' "$RUNNER_TEMP/release.json")
+            test "$actual" = "$expected"
+          done
+          if jq -e .isDraft "$RUNNER_TEMP/release.json" >/dev/null; then
+            gh release edit "$tag" -R "$repo" --draft=false --latest
+          fi

@@ -1,0 +1,9 @@
+{
+  "component": "client-apps",
+  "modules": [
+    {"path": ".", "kind": "flutter", "unit": ["test/assistance_consent_test.dart", "test/remote_access_test.dart", "test/rfb_surface_test.dart", "test/rfb_viewer_test.dart", "test/standalone_test.dart"]},
+    {"path": "native/vnc", "kind": "go"}
+  ],
+  "platform": "windows-x64",
+  "products": ["ssh", "rdp", "vnc"]
+}
