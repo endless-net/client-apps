@@ -12,7 +12,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 if (([version]$Version).Minor -gt 255 -or ([version]$Version).Build -gt 65535) {
     throw 'Версия не помещается в поля Windows Installer.'
 }
-# Keep each installed file in its own stable WiX component.
+# Keep each installed file in its own stable MSI component.
 function Get-PackageTree([string]$Folder, [string]$Relative = '') {
     foreach ($entry in Get-ChildItem -LiteralPath $Folder | Sort-Object Name) {
         $leaf = [Security.SecurityElement]::Escape($entry.Name)
@@ -100,7 +100,7 @@ try {
         $components = [Collections.Generic.List[string]]::new()
         $tree = Get-PackageTree $bundle
         @"
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Installer>
   <Package Name="EndlessNet $name" Manufacturer="EndlessNet" Version="$Version" UpgradeCode="$guid" Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="Установлена более новая версия."/>
     <MediaTemplate EmbedCab="yes"/>
@@ -114,10 +114,11 @@ try {
     <StandardDirectory Id="ProgramMenuFolder"/>
     <Feature Id="Main">$components</Feature>
   </Package>
-</Wix>
-"@ | Set-Content -Encoding utf8NoBOM "$dir/package.wxs"
+</Installer>
+"@ | Set-Content -Encoding utf8NoBOM "$dir/package.xml"
         $base = "$source/endlessnet.$id-$Version"
-        wix build -arch x64 -bindpath $bundle -intermediateFolder "$dir/obj" "$dir/package.wxs" -pdb "$dir/package.wixpdb" -o "$base.msi"
+        & go -C scripts/installer run . build (Resolve-Path "$dir/package.xml").Path (Resolve-Path $bundle).Path ([IO.Path]::GetFullPath("$base.msi", $PSScriptRoot))
+        if ($LASTEXITCODE) { throw "Ошибка сборки MSI $id" }
         $record.sha256 = (Get-FileHash "$base.msi").Hash.ToLowerInvariant()
         $record | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM "$base.json"
     }

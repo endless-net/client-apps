@@ -49,6 +49,16 @@ jobs:
           go test -short ./...
           govulncheck ./...
           golangci-lint run --config .golangci-lint.yaml ./... --timeout 1m
+      - name: Installer tooling checks
+        if: github.ref_type == 'branch'
+        working-directory: scripts/installer
+        env:
+          GOWORK: 'off'
+          GOFLAGS: -mod=readonly
+        run: |
+          go test -short ./...
+          govulncheck ./...
+          golangci-lint run --config ../../native/vnc/.golangci-lint.yaml ./... --timeout 1m
       - name: Flutter unit checks
         if: github.ref_type == 'branch'
         run: |
@@ -71,6 +81,9 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
+      - name: Native Windows Installer package test
+        working-directory: scripts/installer
+        run: go test -short ./...
       - name: Windows invitation and console unit tests
         working-directory: native/vnc
         run: go test -short ./...
@@ -88,14 +101,12 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Prepare Flutter and WiX
+      - name: Prepare Flutter
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/flutter"
-          dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
           "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
-          "$env:RUNNER_TEMP/wix" >> $env:GITHUB_PATH
       - name: Build and verify three Windows packages
         shell: pwsh
         run: |

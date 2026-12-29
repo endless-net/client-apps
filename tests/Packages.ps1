@@ -15,37 +15,54 @@ function Test-ApplicationPackage([string]$Id, [string]$Version) {
         throw "Неверная запись каталога $name $Version"
     }
     $dir = Join-Path $work "extract-$Id-$Version"
-    wix msi decompile "$base.msi" -x "$dir\files" -o "$dir\package.wxs" | Out-Host
-    if ($LASTEXITCODE) {throw "Ошибка распаковки $name"}
-    [xml]$xml = Get-Content -LiteralPath "$dir\package.wxs" -Raw
-    $package = $xml.Wix.Package
-    $folder = $package.StandardDirectory | Where-Object Id -eq 'ProgramFiles64Folder'
-    $target = $folder.Directory.Directory.Directory.Directory
-    $exeComponent = $target.SelectSingleNode(".//*[local-name()='Component'][*[local-name()='File' and @Id='Exe']]")
-    if ($folder.Directory.Name -cne 'EndlessNet' -or
-        $folder.Directory.Directory.Name -cne 'Apps' -or
-        $folder.Directory.Directory.Directory.Name -cne 'endlessnet' -or
-        $target.Name -cne $name -or $package.Version -cne $Version -or
-        $exeComponent.Bitness -ne 'always64' -or
-        $exeComponent.Shortcut.Directory -ne 'ProgramMenuFolder') {
+    $tables = go -C "$PSScriptRoot/../scripts/installer" run . inspect "$base.msi" $dir | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw "Ошибка чтения $name" }
+    $package = @{}
+    foreach ($row in $tables.Property) { $package[$row.Property] = $row.Value }
+    $directories = @{}
+    foreach ($row in $tables.Directory) { $directories[$row.Directory] = $row }
+    $current = 'INSTALLDIR'
+    foreach ($leaf in $name,'endlessnet','Apps','EndlessNet') {
+        $row = $directories[$current]
+        if ($row.DefaultDir.Split('|')[-1] -cne $leaf) { throw "Неверный каталог $leaf" }
+        $current = $row.Directory_Parent
+    }
+    $exeComponent = $tables.Component | Where-Object KeyPath -eq 'Exe'
+    $shortcut = $tables.Shortcut | Where-Object Component_ -eq $exeComponent.Component
+    if ($current -cne 'ProgramFiles64Folder' -or $package.ProductVersion -cne $Version -or
+        $exeComponent.Directory_ -cne 'INSTALLDIR' -or $exeComponent.Attributes -ne 256 -or
+        $shortcut.Directory_ -cne 'ProgramMenuFolder' -or $shortcut.Target -cne 'Main' -or
+        $tables.Media[0].Cabinet -cne '#payload.cab' -or
+        $tables.Media[0].LastSequence -ne $tables.File.Count -or
+        @($tables.Upgrade | Where-Object UpgradeCode -eq $package.UpgradeCode).Count -ne 2) {
         throw "Неверное назначение пакета $name"
     }
-    $manifest = $target.SelectSingleNode(".//*[local-name()='File' and @Name='app.json']")
-    $binary = $exeComponent.File
-    $app = Get-Content -LiteralPath "$dir\files\File\$($manifest.Id)" -Raw | ConvertFrom-Json
+    $files = Join-Path $dir 'files'
+    New-Item -ItemType Directory -Force $files | Out-Null
+    & "$env:SystemRoot\System32\expand.exe" "$dir\payload.cab" '-F:*' $files | Out-Null
+    if ($LASTEXITCODE) { throw "Ошибка распаковки $name" }
+    $names = @{}
+    foreach ($row in $tables.File) {
+        $names[$row.FileName.Split('|')[-1]] = $row.File
+        if ((Get-Item -LiteralPath "$files/$($row.File)").Length -ne $row.FileSize) {
+            throw "Неверный размер $($row.File)"
+        }
+    }
+    if ($names['app.exe'] -cne 'Exe') { throw "Нет app.exe в $name" }
+    $app = Get-Content -LiteralPath "$files/$($names['app.json'])" -Raw | ConvertFrom-Json
     if ($app.id -cne $name -or $app.publisher -cne 'endlessnet' -or
         $app.version -cne $Version -or $app.actions[0].id -cne 'connect' -or
         $app.widgets[0].action -cne 'connect' -or
-        $app.sha256 -ne (Get-FileHash -LiteralPath "$dir\files\File\$($binary.Id)").Hash) {
+        $app.sha256 -ne (Get-FileHash -LiteralPath "$files/Exe").Hash) {
         throw "Неверное содержимое $name"
     }
     $expected = @('app.so','flutter_windows.dll','icudtl.dat','msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')
     if ($Id -eq 'rdp') { $expected += @('endlessnet_rdp.dll','freerdp3.dll','winpr3.dll') }
     if ($Id -eq 'vnc') { $expected += 'assist.exe' }
     foreach ($file in $expected) {
-        if (!$target.SelectSingleNode(".//*[local-name()='File' and @Name='$file']")) { throw "Нет $file в $Id" }
+        if (!$names.ContainsKey($file)) { throw "Нет $file в $Id" }
     }
-    return $package
+    return [pscustomobject]$package
 }
 
 if (!$BuiltOutput) { & $build -Output $work -Version $Version }

@@ -46,7 +46,7 @@ dartssh2 выполняет вход по ключу, xterm отображает
 ## Сборка
 
 Нужны PowerShell 7, Flutter 3.47.7, Visual Studio 2022 с Desktop C++,
-CMake и WiX 5.0.2. Для VNC нужен Go 1.27.5. Для RDP скрипт собирает закреплённые
+CMake, Go 1.27.5 и системный makecab.exe. MSI собирает scripts/installer через Go-библиотеку [msibuild](https://github.com/endless-net/msibuild). Для RDP скрипт собирает закреплённые
 зависимости через [build-freerdp.ps1](native/rdp/build-freerdp.ps1).
 Можно передать `-RdpStage` с подготовленными bin, include, lib и licenses
 этой же версии. В локальной сборке использовался ранее подготовленный
